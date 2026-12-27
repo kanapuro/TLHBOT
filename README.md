@@ -1,3 +1,4 @@
+## Archived, No Longer Maintained
 # Minecraft Timeline Bot
 
 A Discord bot that converts dates between real time and an in-game calendar.
