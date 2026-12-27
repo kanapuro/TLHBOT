@@ -1,84 +1,102 @@
+import os
+from datetime import datetime, timezone
+
 import discord
 from discord.ext import commands
-from datetime import datetime
-import os
-from dateutil import parser as dateparser
-from keep_alive import keep_alive
+
+from healthcheck import start_healthcheck_server
+from timeline import (
+    game_to_real,
+    load_timeline,
+    parse_date_input,
+    real_to_game,
+)
+
+real_start, game_start = load_timeline()
 
 intents = discord.Intents.default()
 intents.message_content = True
-
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-# YOUR VALUES
-real_start = datetime(2026, 1, 18, 17, 7)
-game_start = datetime(2011, 1, 21, 17, 0)
 
 @bot.event
 async def on_ready():
     print(f"Logged in as {bot.user}")
 
-@bot.command()
-async def time(ctx):
-    now = datetime.now()
-    real_elapsed = now - real_start
-    game_elapsed = real_elapsed * 3
-    game_time = game_start + game_elapsed
 
+@bot.command(name="time")
+async def show_time(ctx):
+    current_time = datetime.now(timezone.utc)
+    game_time = real_to_game(current_time, real_start, game_start)
     day_number = (game_time - game_start).days + 1
-    formatted_date = game_time.strftime("%B %d, %Y")
 
-    await ctx.send(f"{formatted_date} (Day {day_number})")
+    await ctx.send(f"{game_time:%B %d, %Y} (Day {day_number})")
+
 
 @bot.command()
 async def request(ctx, *, date_input: str):
-    current_game_year = (game_start + (datetime.now() - real_start) * 3).year
+    current_game_year = real_to_game(
+        datetime.now(timezone.utc), real_start, game_start
+    ).year
+
     try:
-        requested_game = dateparser.parse(date_input, default=datetime(current_game_year, 1, 1))
-    except Exception:
-        await ctx.send("Couldn't understand that date. Try something like `!request October 31` or `!request 06/15/2027`.")
+        requested_game = parse_date_input(date_input, current_game_year)
+    except (OverflowError, ValueError):
+        await ctx.send(
+            "Couldn't understand that date. Try something like "
+            "`!request October 31` or `!request 06/15/2027`."
+        )
         return
 
     if requested_game < game_start:
         await ctx.send("That date is before the game timeline even started!")
         return
 
-    game_elapsed = requested_game - game_start
-    real_elapsed = game_elapsed / 3
-    real_date = real_start + real_elapsed
-
+    real_time = game_to_real(requested_game, real_start, game_start)
     day_number = (requested_game - game_start).days + 1
-    formatted_game = requested_game.strftime("%B %d, %Y")
-    formatted_real = real_date.strftime("%B %d, %Y")
 
-    await ctx.send(f"**{formatted_game}** (Day {day_number}) in-game happens on **{formatted_real}** in real life.")
+    await ctx.send(
+        f"**{requested_game:%B %d, %Y}** (Day {day_number}) in-game happens "
+        f"on **{real_time:%B %d, %Y}** in real life."
+    )
+
 
 @bot.command()
 async def when(ctx, *, date_input: str):
     try:
-        requested_real = dateparser.parse(date_input, default=datetime(datetime.now().year, 1, 1))
-    except Exception:
-        await ctx.send("Couldn't understand that date. Try something like `!when February 12` or `!when 02/12/2026`.")
+        requested_real = parse_date_input(
+            date_input, datetime.now(timezone.utc).year
+        )
+    except (OverflowError, ValueError):
+        await ctx.send(
+            "Couldn't understand that date. Try something like "
+            "`!when February 12` or `!when 02/12/2026`."
+        )
         return
 
-    real_elapsed = requested_real - real_start
-    game_elapsed = real_elapsed * 3
-    game_time = game_start + game_elapsed
-
+    game_time = real_to_game(requested_real, real_start, game_start)
     if game_time < game_start:
-        await ctx.send("That real-world date is before the game timeline even started!")
+        await ctx.send(
+            "That real-world date is before the game timeline even started!"
+        )
         return
 
     day_number = (game_time - game_start).days + 1
-    formatted_real = requested_real.strftime("%B %d, %Y")
-    formatted_game = game_time.strftime("%B %d, %Y")
 
-    await ctx.send(f"**{formatted_real}** in real life is **{formatted_game}** (Day {day_number}) in-game.")
+    await ctx.send(
+        f"**{requested_real:%B %d, %Y}** in real life is "
+        f"**{game_time:%B %d, %Y}** (Day {day_number}) in-game."
+    )
 
-keep_alive()
 
-token = os.getenv("DISCORD_TOKEN")
-if not token:
-    raise RuntimeError("Missing DISCORD_TOKEN environment variable")
+def main() -> None:
+    token = os.getenv("DISCORD_TOKEN")
+    if not token:
+        raise RuntimeError("Missing DISCORD_TOKEN environment variable")
 
-bot.run(token)
+    start_healthcheck_server()
+    bot.run(token)
+
+
+if __name__ == "__main__":
+    main()
